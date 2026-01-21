@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      // An admin is a user whose UID exists as a document in the /admins collection.
+      return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isWorker() {
+      return request.auth != null && exists(/databases/$(database)/documents/workers/$(request.auth.uid));
+    }
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    match /admins/{adminId} {
+      allow create, read, write: if isOwner(adminId) || isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+
+    match /workers/{workerId} {
+      allow read, write: if isOwner(workerId) || isAdmin();
+    }
+
+    match /tasks/{taskId} {
+      // Allow reading a single doc if you are admin, owner, or assigned worker
+      allow get: if isAuthenticated() && (
+                    isAdmin() || 
+                    isOwner(resource.data.userId) || 
+                    isOwner(resource.data.workerId)
+                  );
+      
+      // Admins can list all tasks. Workers can also list tasks, but their client-side
+      // queries must be constructed securely (e.g., querying for their own workerId).
+      // A broad query for 'new' tasks by a worker is allowed for the task pool feature.
+      allow list: if isAdmin() || isWorker();
+      
+      // Any authenticated user can create a task.
+      allow create: if isAuthenticated();
+
+      // Admins or the assigned worker can update.
+      allow update: if isAuthenticated() && (isAdmin() || isOwner(resource.data.workerId));
+
+      // Only admins can delete.
+      allow delete: if isAdmin();
+      
+      // Messages subcollection
+      match /messages/{messageId} {
+        // Only task owner, assigned worker, or admin can read/write messages
+        allow read, write: if isAuthenticated() && (isAdmin() || isOwner(get(/databases/$(database)/documents/tasks/$(taskId)).data.userId) || isOwner(get(/databases/$(database)/documents/tasks/$(taskId)).data.workerId));
+      }
+    }
+
+    match /customers/{customerId} {
+      allow read: if isAuthenticated();
+      allow write: if isOwner(customerId) || isAdmin();
+    }
+
+    match /opportunities/{opportunityId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /service_configs/{serviceConfigId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    
+    match /ambassadors/{ambassadorId} {
+      allow read, write: if isOwner(ambassadorId) || isAdmin();
+    }
+  }
+}
